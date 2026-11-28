@@ -104,7 +104,7 @@ def caixa_atual(cod_loja: int) -> Optional[Caixa]:
         cur.close()
         conn.close()
 
-def listar_historico_caixa(cod_loja: int) -> list[Caixa]:
+def listar_historico_caixa(cod_loja: int, limit: int = 20, offset: int = 0) -> list[Caixa]:
     conn = get_conn()
     cur = conn.cursor(cursor_factory=RealDictCursor)
 
@@ -113,8 +113,9 @@ def listar_historico_caixa(cod_loja: int) -> list[Caixa]:
             SELECT *
             FROM caixa
             WHERE cod_loja = %s
-            ORDER BY data_abertura DESC;
-        """, (cod_loja,))
+            ORDER BY data_abertura DESC
+            LIMIT %s OFFSET %s;
+        """, (cod_loja, limit, offset))
         return [Caixa(**caixa) for caixa in cur.fetchall()]
     finally:
         cur.close()

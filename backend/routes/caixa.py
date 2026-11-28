@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from models.caixa import AberturaCaixa, Caixa, FechamentoCaixa
 from services.caixa_services import (
@@ -24,5 +24,9 @@ def get_produtos(cod_loja: int):
     return caixa_atual(cod_loja)
 
 @router.get("/historico/{cod_loja}", response_model=list[Caixa])
-def get_historico(cod_loja: int):
-    return listar_historico_caixa(cod_loja)
+def get_historico(
+    cod_loja: int,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0)
+):
+    return listar_historico_caixa(cod_loja, limit, offset)
