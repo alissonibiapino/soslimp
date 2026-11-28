@@ -126,7 +126,3 @@ AFTER UPDATE OF preco_unitario ON produto
 FOR EACH ROW
 WHEN (OLD.preco_unitario IS DISTINCT FROM NEW.preco_unitario)
 EXECUTE FUNCTION fn_log_alteracao_preco();
-
-
-UPDATE produto SET preco_unitario = preco_unitario + 1 WHERE cod_produto = 1;
-SELECT * FROM log_alteracao_preco;
