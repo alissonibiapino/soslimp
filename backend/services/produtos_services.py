@@ -124,6 +124,28 @@ def listar_fragrancias():
         cur.close()
         conn.close()
 
+def listar_historico_precos(cod_produto: int):
+    conn = get_conn()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+
+    try:
+        cur.execute("""
+            SELECT cod_log, preco_anterior, preco_novo, variacao_percentual, alterado_em
+            FROM log_alteracao_preco
+            WHERE cod_produto = %s
+            ORDER BY alterado_em DESC
+            LIMIT 10
+        """, (cod_produto,))
+        return cur.fetchall()
+
+    except Exception as e:
+        conn.rollback()
+        return print(f"Erro no banco: {e}")
+
+    finally:
+        cur.close()
+        conn.close()
+
 def listar_produtos_por_categoria(categoria_id: int):
     conn = get_conn()
     cur = conn.cursor(cursor_factory=RealDictCursor)

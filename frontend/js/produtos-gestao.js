@@ -293,6 +293,11 @@ function limparFormulario() {
     document.getElementById('grupo-estoque-minimo').style.display = 'none';
     document.getElementById('estoque_minimo').value = '';
     document.querySelectorAll('.fragrancia-option').forEach(el => el.classList.remove('selected'));
+
+    const grupoHistorico = document.getElementById('grupo-historico-precos');
+    grupoHistorico.style.display = 'none';
+    grupoHistorico.open = false;
+    document.getElementById('historico-precos-lista').innerHTML = '';
 }
 
 document.getElementById('btn-limpar-form').addEventListener('click', async () => {
@@ -340,9 +345,47 @@ async function prepararEdicao(id) {
         });
 
         document.getElementById('titulo-formulario').textContent = 'Editando produto';
+        carregarHistoricoPrecos(prod.cod_produto);
         window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
         console.error("Erro ao carregar para edição:", error);
+    }
+}
+
+async function carregarHistoricoPrecos(cod_produto) {
+    const container = document.getElementById('historico-precos-lista');
+    const grupo = document.getElementById('grupo-historico-precos');
+    if (!container || !grupo) return;
+
+    try {
+        const response = await fetch(`${BASE_URL}/produtos/${cod_produto}/historico-precos`);
+        const historico = await response.json();
+
+        grupo.style.display = 'block';
+        grupo.open = false;
+
+        if (!historico.length) {
+            container.innerHTML = '<p class="historico-precos__vazio">Nenhuma alteração registrada.</p>';
+            return;
+        }
+
+        container.innerHTML = historico.map(h => {
+            const data = new Date(h.alterado_em).toLocaleDateString('pt-BR');
+            const moeda = valor => Number(valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+            return `
+                <div class="historico-preco">
+                    <span class="historico-preco__data">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+                        ${data}
+                    </span>
+                    <span class="historico-preco__valores">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>
+                        ${moeda(h.preco_anterior)} → ${moeda(h.preco_novo)}
+                    </span>
+                </div>`;
+        }).join('');
+    } catch (error) {
+        console.error("Erro ao carregar histórico de preços:", error);
     }
 }
 

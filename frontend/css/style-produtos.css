@@ -269,3 +269,79 @@
     color: var(--cor-cuidado);
     font-weight: 600;
 }
+
+/* Histórico de preços (sanfona nativa) */
+.historico-precos {
+    border: 1.5px solid var(--cor-borda);
+    border-radius: 8px;
+    padding: 10px 12px;
+}
+
+.historico-precos summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--cor-texto-secundario);
+    list-style: none;
+}
+
+.historico-precos summary::-webkit-details-marker {
+    display: none;
+}
+
+.historico-precos summary::before {
+    content: '▸';
+    display: inline-block;
+    margin-right: 6px;
+    transition: transform 0.2s;
+}
+
+.historico-precos[open] summary::before {
+    transform: rotate(90deg);
+}
+
+#historico-precos-lista {
+    display: flex;
+    flex-direction: column;
+    margin-top: 10px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.historico-preco {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 8px;
+    border-radius: 4px;
+    font-size: 13.5px;
+}
+
+.historico-preco:nth-child(even) {
+    background: var(--cor-background-cinza);
+}
+
+.historico-preco__data,
+.historico-preco__valores {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+}
+
+.historico-preco__data {
+    color: var(--cor-texto-secundario);
+    font-size: 12.5px;
+}
+
+.historico-preco__valores {
+    color: var(--cor-texto-primario);
+    font-weight: 500;
+}
+
+.historico-precos__vazio {
+    font-size: 12px;
+    color: var(--cor-texto-secundario);
+    margin: 10px 0 0;
+}

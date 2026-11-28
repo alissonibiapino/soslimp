@@ -16,7 +16,8 @@ from services.produtos_services import (
       editar_produto,
       listar_categorias,
       listar_produtos_recomendados,
-      listar_fragrancias
+      listar_fragrancias,
+      listar_historico_precos
 )
 
 router = APIRouter(prefix="/produtos", tags=["Produtos"])
@@ -42,6 +43,10 @@ def get_fragrancias():
 @router.get("/{produto_id}")
 def get_produto(produto_id: int):
       return buscar_produto(produto_id)
+
+@router.get("/{produto_id}/historico-precos")
+def get_historico_precos(produto_id: int):
+      return listar_historico_precos(produto_id)
 
 @router.get("/categoria/{categoria_id}")
 def get_produtos_por_categoria(categoria_id: int):
