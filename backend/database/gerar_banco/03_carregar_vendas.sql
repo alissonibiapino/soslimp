@@ -25,6 +25,17 @@ COPY movimentacao_estoque
 FROM '/docker-entrypoint-initdb.d/dados/movimentacao_estoque.csv'
 WITH (FORMAT csv, HEADER true);
 
+COPY caixa
+    (cod_caixa, data_abertura, valor_inicial, valor_atual,
+     valor_final, diferenca, status_caixa, cod_loja)
+FROM '/docker-entrypoint-initdb.d/dados/caixa.csv'
+WITH (FORMAT csv, HEADER true);
+
+COPY movimentacao_caixa
+    (cod_movimentacao, cod_caixa, valor, data_movimentacao, cod_venda)
+FROM '/docker-entrypoint-initdb.d/dados/movimentacao_caixa.csv'
+WITH (FORMAT csv, HEADER true);
+
 -- Estado final do estoque (saldo, mínimo e data da última movimentação).
 -- O 02 já criou as linhas de estoque com valores aleatórios; aqui elas são sobrescritas.
 CREATE TEMP TABLE estoque_final (
@@ -54,5 +65,9 @@ SELECT setval(pg_get_serial_sequence('detalhes_pedido', 'cod_detalhes'),
               (SELECT MAX(cod_detalhes) FROM detalhes_pedido));
 SELECT setval(pg_get_serial_sequence('movimentacao_estoque', 'cod_movimentacao'),
               (SELECT MAX(cod_movimentacao) FROM movimentacao_estoque));
+SELECT setval(pg_get_serial_sequence('caixa', 'cod_caixa'),
+              (SELECT MAX(cod_caixa) FROM caixa));
+SELECT setval(pg_get_serial_sequence('movimentacao_caixa', 'cod_movimentacao'),
+              (SELECT MAX(cod_movimentacao) FROM movimentacao_caixa));
 
 COMMIT;

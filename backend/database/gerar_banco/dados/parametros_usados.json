@@ -8,8 +8,10 @@
   "choque_semanal_sigma": 0.12,
   "modelo_choque_semanal": "lognormal_independente_por_loja_semana",
   "inicio_semana": "segunda-feira",
-  "pedidos": 34205,
-  "itens": 44925,
-  "vendas_perdidas": 887,
-  "alteracoes_preco": 1053
+  "pedidos": 34223,
+  "itens": 44821,
+  "vendas_perdidas": 861,
+  "alteracoes_preco": 1053,
+  "caixas": 3644,
+  "movimentacoes_caixa": 8609
 }

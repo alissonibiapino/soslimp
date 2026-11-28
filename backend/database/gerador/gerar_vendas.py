@@ -522,8 +522,9 @@ def simular():
             estoque[k] = alvo[k] if l == 1 else 0
 
     pedidos, itens, movs, perdidas = [], [], [], []
+    caixas, movs_caixa = [], []
     ultimo_mov = {}
-    n_venda = n_det = 0
+    n_venda = n_det = n_caixa = 0
 
     def mov(ts, k, tipo, qtd, cod_venda, motivo):
         movs.append((len(movs) + 1, k[0], k[1], tipo, qtd, cod_venda, motivo, ts))
@@ -582,10 +583,21 @@ def simular():
         impulso_clima = 1.05 if temp_hoje >= 27.0 else (0.95 if temp_hoje < 19.0 else 1.0)
 
         candidatos = []
+        caixa_dia = {}
         for l in lojas:
             part_loja = participacao_loja_no_dia(l, d)
             if part_loja <= 0:
                 continue
+            n_caixa += 1
+            v_ini = float(rng.choice([100.0, 150.0, 200.0]))
+            abertura = datetime(d.year, d.month, d.day, 7, 50) + timedelta(minutes=int(rng.integers(0, 16)))
+            caixa_dia[l] = {
+                "cod_caixa": n_caixa,
+                "data_abertura": abertura,
+                "valor_inicial": v_ini,
+                "valor_atual": v_ini,
+                "cod_loja": l,
+            }
             media = base_dia * part_loja * fator_dia(d) * impulso_clima * choque[l][semana]
             media *= rng.gamma(RUIDO_DIARIO_FORMA, 1 / RUIDO_DIARIO_FORMA)
             for _ in range(int(rng.poisson(media))):
@@ -637,6 +649,20 @@ def simular():
             total = round(total, 2)
             recebido = math.ceil(total / 10) * 10 if forma == 4 else total
             pedidos.append((n_venda, l, colab, forma, total, recebido, round(recebido - total, 2), ts))
+            if forma == 4:
+                cx = caixa_dia[l]
+                cx["valor_atual"] = round(cx["valor_atual"] + total, 2)
+                movs_caixa.append((len(movs_caixa) + 1, cx["cod_caixa"], total, ts, n_venda))
+
+        for l in sorted(caixa_dia):
+            cx = caixa_dia[l]
+            quebra = float(rng.choice([-2.0, -1.0, -0.5, 0.5, 1.0, 2.0])) if rng.random() < 0.12 else 0.0
+            valor_final = max(0.0, round(cx["valor_atual"] + quebra, 2))
+            diferenca = round(valor_final - cx["valor_atual"], 2)
+            caixas.append((
+                cx["cod_caixa"], cx["data_abertura"], cx["valor_inicial"], cx["valor_atual"],
+                valor_final, diferenca, "FECHADO", cx["cod_loja"],
+            ))
 
     # 4) Cenário final de teste para o frontend (reduz alguns estoques para alerta)
     fim = datetime(DATA_FIM.year, DATA_FIM.month, DATA_FIM.day, 23, 59)
@@ -684,8 +710,10 @@ def simular():
         "itens": len(itens),
         "vendas_perdidas": len(perdidas),
         "alteracoes_preco": len(eventos_preco),
+        "caixas": len(caixas),
+        "movimentacoes_caixa": len(movs_caixa),
     }
-    return pedidos, itens, movs, perdidas, estoque_final, meta, produtos, precos_ini, eventos_preco
+    return pedidos, itens, movs, perdidas, estoque_final, meta, produtos, precos_ini, eventos_preco, caixas, movs_caixa
 
 
 # =============================================================================
@@ -736,7 +764,7 @@ def gravar_historico_precos_sql(precos_ini, eventos_preco):
 
 def main():
     SAIDA.mkdir(parents=True, exist_ok=True)
-    pedidos, itens, movs, perdidas, est, meta, produtos, precos_ini, eventos_preco = simular()
+    pedidos, itens, movs, perdidas, est, meta, produtos, precos_ini, eventos_preco, caixas, movs_caixa = simular()
 
     gravar("registro_pedido.csv", ["cod_venda", "cod_loja", "cod_colaborador", "cod_forma_pag",
                                    "valor_total", "valor_recebido", "troco", "hora_do_registro"], pedidos)
@@ -748,6 +776,10 @@ def main():
                                  "atualizado_em"], est)
     gravar("vendas_perdidas.csv", ["hora", "cod_loja", "cod_produto", "quantidade_pedida",
                                    "quantidade_em_estoque"], perdidas)
+    gravar("caixa.csv", ["cod_caixa", "data_abertura", "valor_inicial", "valor_atual",
+                         "valor_final", "diferenca", "status_caixa", "cod_loja"], caixas)
+    gravar("movimentacao_caixa.csv", ["cod_movimentacao", "cod_caixa", "valor",
+                                      "data_movimentacao", "cod_venda"], movs_caixa)
     (SAIDA / "parametros_usados.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     gravar_historico_precos_sql(precos_ini, eventos_preco)
 
@@ -755,7 +787,7 @@ def main():
     p12 = [p for p in pedidos if p[7] > ult]
     print(f"Período: {meta['data_inicio']} a {meta['data_fim']} (6 anos | semente {SEED})")
     print(f"Inauguração Loja 2: {meta['data_abertura_loja_2']}")
-    print(f"Pedidos totais: {len(pedidos):,} | Itens: {len(itens):,} | Vendas perdidas: {len(perdidas):,} | Alterações de preço: {len(eventos_preco):,}")
+    print(f"Pedidos totais: {len(pedidos):,} | Itens: {len(itens):,} | Caixas: {len(caixas):,} | Movs caixa: {len(movs_caixa):,} | Alterações de preço: {len(eventos_preco):,}")
     if p12:
         print(f"Últimos 12 meses: {len(p12) / 12:.0f} pedidos/mês | Ticket médio: R$ {sum(p[4] for p in p12) / len(p12):.2f}")
     else:
