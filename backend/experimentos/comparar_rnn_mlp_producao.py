@@ -1,8 +1,10 @@
-"""Compara MLP e GRU na previsão de demanda semanal usando o dataset de produção.
+"""Compara Regressão Linear, MLP e RNN (GRU) na previsão de demanda semanal.
 
-Os dois modelos recebem a mesma informação: as 12 semanas anteriores de vendas
-mais o contexto estático da semana-alvo (médias, sazonalidade, preço, one-hot).
-Avaliação no mesmo holdout temporal das 8 semanas mais recentes.
+Todos os modelos recebem a mesma informação do dataset de produção:
+as 12 semanas anteriores de vendas mais o contexto estático da semana-alvo
+(médias, sazonalidade, preço, one-hot).
+Avaliação em 5 rodadas temporais crescentes (expanding window), exibindo
+métricas por rodada, média das 5 rodadas e média das rodadas 3 a 5.
 
 Como usar:
     python backend/experimentos/comparar_rnn_mlp_producao.py
@@ -16,11 +18,11 @@ import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ml.dataset import JANELA_SEQUENCIA, montar_sequencias
-from ml.modelo import SEMANAS_HOLDOUT
+from ml.dataset import montar_sequencias
 
 SEMENTE = 42
 EPOCHS = 200
+N_SPLITS = 5
 
 
 class MLP(nn.Module):
@@ -90,6 +92,39 @@ def _metricas(y_real, previsto):
     return mae, rae, rmse, r2
 
 
+def _prever_regressao_linear(X_treino, y_treino, X_teste):
+    X_tr = np.column_stack([np.ones(len(X_treino)), X_treino])
+    X_te = np.column_stack([np.ones(len(X_teste)), X_teste])
+    coefs, _, _, _ = np.linalg.lstsq(X_tr, y_treino, rcond=None)
+    return X_te @ coefs
+
+
+def _dividir_rodadas_temporais(semanas_unicas, n_splits=N_SPLITS):
+    """Equivalente ao TimeSeriesSplit: janelas crescentes no tempo."""
+    n = len(semanas_unicas)
+    tam_bloco = n // (n_splits + 1)
+    sobra = n % (n_splits + 1)
+    if tam_bloco == 0:
+        raise ValueError("Semanas insuficientes para dividir em 5 rodadas.")
+
+    for i in range(1, n_splits + 1):
+        corte = sobra + i * tam_bloco
+        yield i, semanas_unicas[:corte], semanas_unicas[corte : corte + tam_bloco]
+
+
+def _imprimir_resumo(titulo, registros):
+    modelos = ["Regressao Linear", "MLP", "RNN (GRU)", "Baseline (media4)"]
+    print(f"\n--- {titulo} ---")
+    print(f"{'modelo':<20} {'MAE':>8} {'RAE':>8} {'RMSE':>8} {'R2':>8}")
+    for nome in modelos:
+        linhas = [r for r in registros if r["modelo"] == nome]
+        mae = np.mean([r["mae"] for r in linhas])
+        rae = np.mean([r["rae"] for r in linhas])
+        rmse = np.mean([r["rmse"] for r in linhas])
+        r2 = np.mean([r["r2"] for r in linhas])
+        print(f"{nome:<20} {mae:8.3f} {rae:8.3f} {rmse:8.3f} {r2:8.3f}")
+
+
 def main():
     print("Carregando dataset do banco...", flush=True)
     dados = montar_sequencias()
@@ -101,57 +136,58 @@ def main():
 
     semanas = df["semana_inicio"].to_numpy()
     unicas = np.sort(np.unique(semanas))
-    holdout = np.isin(semanas, unicas[-SEMANAS_HOLDOUT:])
-    treino = ~holdout
-    if not treino.any() or not holdout.any():
-        raise ValueError("Divisão treino/holdout vazia.")
+    print(f"Dataset pronto: {len(y)} exemplos | {len(unicas)} semanas | janela={janela}", flush=True)
 
-    # Normaliza usando apenas o treino (sequência e contexto têm escalas diferentes).
-    seq_media = X_seq[treino].mean(axis=(0, 1), keepdims=True)
-    seq_desvio = X_seq[treino].std(axis=(0, 1), keepdims=True)
-    seq_desvio[seq_desvio == 0] = 1.0
-    X_seq_n = (X_seq - seq_media) / seq_desvio
+    registros = []
 
-    ctx_media = X_ctx[treino].mean(axis=0)
-    ctx_desvio = X_ctx[treino].std(axis=0)
-    ctx_desvio[ctx_desvio == 0] = 1.0
-    X_ctx_n = (X_ctx - ctx_media) / ctx_desvio
+    for rodada, sem_treino, sem_teste in _dividir_rodadas_temporais(unicas):
+        treino = np.isin(semanas, sem_treino)
+        teste = np.isin(semanas, sem_teste)
+        print(f"\nRodada {rodada}/{N_SPLITS} (treino={int(treino.sum())}, teste={int(teste.sum())})...", flush=True)
 
-    media_y = y[treino].mean()
-    desvio_y = y[treino].std() or 1.0
-    y_n = (y - media_y) / desvio_y
+        # Normaliza usando apenas o treino (sequência e contexto têm escalas diferentes).
+        seq_media = X_seq[treino].mean(axis=(0, 1), keepdims=True)
+        seq_desvio = X_seq[treino].std(axis=(0, 1), keepdims=True)
+        seq_desvio[seq_desvio == 0] = 1.0
+        X_seq_n = (X_seq - seq_media) / seq_desvio
 
-    X_mlp = np.hstack([X_seq_n.reshape(len(X_seq_n), -1), X_ctx_n])
+        ctx_media = X_ctx[treino].mean(axis=0)
+        ctx_desvio = X_ctx[treino].std(axis=0)
+        ctx_desvio[ctx_desvio == 0] = 1.0
+        X_ctx_n = (X_ctx - ctx_media) / ctx_desvio
 
-    seq_treino, ctx_treino = _tensor(X_seq_n[treino]), _tensor(X_ctx_n[treino])
-    seq_teste, ctx_teste = _tensor(X_seq_n[holdout]), _tensor(X_ctx_n[holdout])
-    mlp_treino, mlp_teste = _tensor(X_mlp[treino]), _tensor(X_mlp[holdout])
-    y_treino = _tensor(y_n[treino])
+        media_y = y[treino].mean()
+        desvio_y = y[treino].std() or 1.0
+        y_n = (y - media_y) / desvio_y
 
-    resultados = {}
+        X_2d = np.hstack([X_seq_n.reshape(len(X_seq_n), -1), X_ctx_n])
 
-    print(f"Dataset pronto ({len(y)} exemplos). Treinando MLP...", flush=True)
-    modelo_mlp = _treinar(MLP(X_mlp.shape[1]), (mlp_treino,), y_treino)
-    prev_mlp = _prever(modelo_mlp, (mlp_teste,)) * desvio_y + media_y
-    resultados["MLP"] = _metricas(y[holdout], prev_mlp)
+        seq_treino, ctx_treino = _tensor(X_seq_n[treino]), _tensor(X_ctx_n[treino])
+        seq_teste, ctx_teste = _tensor(X_seq_n[teste]), _tensor(X_ctx_n[teste])
+        x2d_treino, x2d_teste = _tensor(X_2d[treino]), _tensor(X_2d[teste])
+        y_treino = _tensor(y_n[treino])
 
-    print("Treinando GRU...", flush=True)
-    modelo_gru = _treinar(GRU(X_ctx.shape[1]), (seq_treino, ctx_treino), y_treino)
-    prev_gru = _prever(modelo_gru, (seq_teste, ctx_teste)) * desvio_y + media_y
-    resultados["GRU"] = _metricas(y[holdout], prev_gru)
+        prev_lin = _prever_regressao_linear(X_2d[treino], y_n[treino], X_2d[teste]) * desvio_y + media_y
+        prev_mlp = _prever(_treinar(MLP(X_2d.shape[1]), (x2d_treino,), y_treino), (x2d_teste,)) * desvio_y + media_y
+        prev_rnn = _prever(_treinar(GRU(X_ctx.shape[1]), (seq_treino, ctx_treino), y_treino), (seq_teste, ctx_teste)) * desvio_y + media_y
+        prev_base = X_ctx[teste, 0]
 
-    # Baseline de referência: repetir a média das 4 semanas anteriores.
-    prev_baseline = X_ctx[holdout, 0]
-    resultados["Baseline (media4)"] = _metricas(y[holdout], prev_baseline)
+        for nome, prev in (
+            ("Regressao Linear", prev_lin),
+            ("MLP", prev_mlp),
+            ("RNN (GRU)", prev_rnn),
+            ("Baseline (media4)", prev_base),
+        ):
+            mae, rae, rmse, r2 = _metricas(y[teste], prev)
+            registros.append({"rodada": rodada, "modelo": nome, "mae": mae, "rae": rae, "rmse": rmse, "r2": r2})
 
-    print(f"Dataset: {len(y)} exemplos | janela={janela} semanas | holdout={SEMANAS_HOLDOUT} semanas")
-    print(f"Treino: {int(treino.sum())} | Holdout: {int(holdout.sum())}\n")
-    print(f"{'modelo':<20} {'MAE':>8} {'RAE':>8} {'RMSE':>8} {'R2':>8}")
-    for nome, (mae, rae, rmse, r2) in resultados.items():
-        print(f"{nome:<20} {mae:8.3f} {rae:8.3f} {rmse:8.3f} {r2:8.3f}")
+    print("\n--- Métricas por rodada ---")
+    print(f"{'rodada':>6} {'modelo':<20} {'MAE':>8} {'RAE':>8} {'RMSE':>8} {'R2':>8}")
+    for r in registros:
+        print(f"{r['rodada']:>6} {r['modelo']:<20} {r['mae']:8.3f} {r['rae']:8.3f} {r['rmse']:8.3f} {r['r2']:8.3f}")
 
-    vencedor = min(("MLP", "GRU"), key=lambda nome: resultados[nome][0])
-    print(f"\nMelhor MAE entre MLP e GRU: {vencedor}")
+    _imprimir_resumo("Média das 5 rodadas", registros)
+    _imprimir_resumo("Média das rodadas 3 a 5 (histórico consolidado)", [r for r in registros if r["rodada"] >= 3])
 
 
 if __name__ == "__main__":
