@@ -1,18 +1,48 @@
-import sys
+import os
+from pathlib import Path
 import pandas as pd
+import psycopg2
 import statsmodels.api as sm
+from dotenv import load_dotenv
 
-df = pd.read_csv("../database/gerar_banco/dados/detalhes_pedido.csv")
-df["valor_item"] = df["quantidade"] * df["preco_unitario"]
-df["is_recomendacao"] = df["is_recomendacao"].astype(str).str.lower().eq("true")
-v = df.groupby("cod_venda").agg(ticket=("valor_item", "sum"),
-                                qtd_itens=("quantidade", "sum"),
-                                tem_recomendacao=("is_recomendacao", "any"))
-v["tem_recomendacao"] = v["tem_recomendacao"].astype(int)
+load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env", override=True)
 
-m = sm.OLS(v["ticket"], sm.add_constant(v[["qtd_itens", "tem_recomendacao"]])).fit()
-tab = pd.DataFrame({"coef": m.params, "erro_padrao": m.bse, "p_valor": m.pvalues})
-tab[["ic95_inf", "ic95_sup"]] = m.conf_int()
-print(tab.round(3))
-print(f"\nR2={m.rsquared:.3f} | R2 aj.={m.rsquared_adj:.3f} | "
-      f"F={m.fvalue:.1f} (p={m.f_pvalue:.3g}) | erro residual={m.mse_resid**0.5:.2f}")
+
+def buscar_dados_regressao():
+    conn = psycopg2.connect(
+        host=os.getenv("DB_HOST"),
+        port=os.getenv("DB_PORT"),
+        dbname=os.getenv("DB_NAME"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+    )
+    query = """
+        SELECT
+            cod_venda,
+            SUM(quantidade * preco_unitario) AS ticket,
+            SUM(quantidade) AS qtd_itens,
+            MAX(CASE WHEN is_recomendacao THEN 1 ELSE 0 END) AS tem_recomendacao
+        FROM detalhes_pedido
+        GROUP BY cod_venda;
+    """
+    try:
+        df = pd.read_sql_query(query, conn)
+    finally:
+        conn.close()
+    return df
+
+
+def main():
+    df = buscar_dados_regressao()
+
+    # Variáveis preditoras (X) e variável resposta (y)
+    X = sm.add_constant(df[["qtd_itens", "tem_recomendacao"]])
+    y = df["ticket"]
+
+    # Ajuste do modelo OLS e exibição das tabelas de resultados e precisão
+    modelo = sm.OLS(y, X).fit()
+    print(modelo.summary())
+
+
+if __name__ == "__main__":
+    main()
