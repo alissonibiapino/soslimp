@@ -6,8 +6,9 @@ import pandas as pd
 
 from database.conn_postgres import get_conn
 
-N_LAGS = 4
+N_LAGS = 12
 MIN_PERIODS_MEDIA = 4
+JANELA_SEQUENCIA = 12
 
 
 def _consultar(sql):
@@ -80,7 +81,24 @@ def carregar_preco_mais_recente():
     """)
 
 
-def montar_dataset():
+def carregar_preco_semanal():
+    """Preço médio praticado por semana, produto e loja (sem olhar o futuro)."""
+    return _consultar("""
+        SELECT date_trunc('week', t.data)::date AS semana_inicio,
+               p.cod_produto,
+               l.cod_loja,
+               AVG(f.preco_unitario_praticado)::float AS preco
+        FROM dw.fato_venda_item f
+        JOIN dw.dim_tempo t ON t.sk_tempo = f.fk_tempo
+        JOIN dw.dim_produto p ON p.sk_produto = f.fk_produto
+        JOIN dw.dim_loja l ON l.sk_loja = f.fk_loja
+        WHERE f.preco_unitario_praticado IS NOT NULL
+        GROUP BY 1, 2, 3;
+    """)
+
+
+def _montar_base_semanal():
+    """Grade semanal produto x loja com quantidade e contexto (sem lags)."""
     vendas = carregar_vendas_semanais()
     vendas["semana_inicio"] = pd.to_datetime(vendas["semana_inicio"])
     if vendas.empty:
@@ -96,6 +114,8 @@ def montar_dataset():
     produtos = carregar_produtos()
     lojas = carregar_lojas()
     precos = carregar_preco_mais_recente().set_index("cod_produto")["preco"]
+    precos_semanais = carregar_preco_semanal()
+    precos_semanais["semana_inicio"] = pd.to_datetime(precos_semanais["semana_inicio"])
 
     semanas = pd.date_range(semana_min, max_data, freq="7D")
     semanas = semanas[semanas + pd.Timedelta(days=6) <= max_data]
@@ -111,21 +131,15 @@ def montar_dataset():
 
     df = grade.merge(vendas, on=["semana_inicio", "cod_produto", "cod_loja"], how="left")
     df["quantidade"] = df["quantidade"].fillna(0.0)
+    df = df.merge(
+        precos_semanais, on=["semana_inicio", "cod_produto", "cod_loja"], how="left"
+    )
 
     # Loja sem venda antes da inauguração não tem demanda real: tira os zeros artificiais.
     df["primeira_semana_loja"] = df["cod_loja"].map(primeira_venda).dt.to_period("W-SUN").dt.start_time
     df = df[df["semana_inicio"] >= df["primeira_semana_loja"]].copy()
 
     df = df.sort_values(["cod_produto", "cod_loja", "semana_inicio"]).reset_index(drop=True)
-    chaves = ["cod_produto", "cod_loja"]
-
-    df["qtd_prev"] = df.groupby(chaves)["quantidade"].shift(1)
-    for n in range(1, N_LAGS + 1):
-        df[f"lag{n}"] = df.groupby(chaves)["qtd_prev"].shift(n - 1)
-    for n in (4, 12):
-        df[f"media{n}"] = df.groupby(chaves)["qtd_prev"].transform(
-            lambda s: s.rolling(n, min_periods=MIN_PERIODS_MEDIA).mean()
-        )
 
     numero_semana = df["semana_inicio"].dt.isocalendar().week.astype(int)
     df["sen_sem"] = np.sin(2 * np.pi * numero_semana / 52)
@@ -138,15 +152,22 @@ def montar_dataset():
     # shortcut: produto sem nenhuma venda recebe preço 0, revisar quando entrar em catálogo sem histórico
     df["preco"] = df["preco"].fillna(0.0)
 
-    df = df.dropna(subset=[f"lag{n}" for n in range(1, N_LAGS + 1)] + ["media4", "media12"])
-    df = df.reset_index(drop=True)
+    return df, produtos, lojas, precos, semana_atual
 
-    if df.empty:
-        raise ValueError("Nenhuma linha sobrou após montar os lags.")
 
-    numericas = [f"lag{n}" for n in range(1, N_LAGS + 1)] + [
-        "media4", "media12", "sen_sem", "cos_sem", "preco"
-    ]
+def _adicionar_lags(df):
+    chaves = ["cod_produto", "cod_loja"]
+    df["qtd_prev"] = df.groupby(chaves)["quantidade"].shift(1)
+    for n in range(1, N_LAGS + 1):
+        df[f"lag{n}"] = df.groupby(chaves)["qtd_prev"].shift(n - 1)
+    for n in (4, 12):
+        df[f"media{n}"] = df.groupby(chaves)["qtd_prev"].transform(
+            lambda s: s.rolling(n, min_periods=MIN_PERIODS_MEDIA).mean()
+        )
+    return df
+
+
+def _matriz_com_contexto(df, numericas, produtos, lojas):
     categorias = {
         "produto": produtos["cod_produto"].tolist(),
         "loja": lojas["cod_loja"].tolist(),
@@ -167,8 +188,24 @@ def montar_dataset():
         nomes.extend(dummies.columns.tolist())
 
     X = np.hstack([bloco.to_numpy(dtype=float) for bloco in blocos])
+    return X, nomes, categorias
+
+
+def montar_dataset():
+    df, produtos, lojas, precos, semana_atual = _montar_base_semanal()
+    df = _adicionar_lags(df)
+
+    df = df.dropna(subset=[f"lag{n}" for n in range(1, N_LAGS + 1)] + ["media4", "media12"])
+    df = df.reset_index(drop=True)
+
+    if df.empty:
+        raise ValueError("Nenhuma linha sobrou após montar os lags.")
+
+    numericas = [f"lag{n}" for n in range(1, N_LAGS + 1)] + [
+        "media4", "media12", "sen_sem", "cos_sem", "preco"
+    ]
+    X, feature_names, categorias = _matriz_com_contexto(df, numericas, produtos, lojas)
     y = df["quantidade"].to_numpy(dtype=float)
-    feature_names = nomes
 
     assert not np.isnan(X).any(), "features com NaN"
     assert (y >= 0).all(), "target negativo"
@@ -188,7 +225,68 @@ def montar_dataset():
     }
 
 
+def montar_sequencias(janela=JANELA_SEQUENCIA):
+    """Dataset com janela de vendas por série, para modelos recorrentes.
+
+    X_seq: (n, janela, 1) com as unidades das `janela` semanas anteriores
+    (mais antiga -> mais recente). X_ctx: contexto estático da semana-alvo.
+    Mesma informação do dataset 2D (lags + contexto), só que em sequência.
+    """
+    df, produtos, lojas, precos, semana_atual = _montar_base_semanal()
+    df = _adicionar_lags(df)
+
+    chaves = ["cod_produto", "cod_loja"]
+    grupos = df.groupby(chaves, sort=False).indices
+    qtd = df["quantidade"].to_numpy(dtype=float)
+    media4 = df["media4"].to_numpy(dtype=float)
+    media12 = df["media12"].to_numpy(dtype=float)
+
+    sequencias = []
+    alvos = []
+    for posicoes in grupos.values():
+        posicoes = np.asarray(posicoes)
+        for i in range(janela, len(posicoes)):
+            t = posicoes[i]
+            if np.isnan(media4[t]) or np.isnan(media12[t]):
+                continue
+            sequencias.append(qtd[posicoes[i - janela:i]])
+            alvos.append(t)
+
+    if not sequencias:
+        raise ValueError(f"Histórico insuficiente para janelas de {janela} semanas.")
+
+    X_seq = np.stack(sequencias)[:, :, None]
+    df_alvo = df.iloc[alvos].reset_index(drop=True)
+    y = df_alvo["quantidade"].to_numpy(dtype=float)
+
+    numericas_ctx = ["media4", "media12", "sen_sem", "cos_sem", "preco"]
+    X_ctx, feature_names, categorias = _matriz_com_contexto(df_alvo, numericas_ctx, produtos, lojas)
+
+    assert not np.isnan(X_seq).any(), "sequências com NaN"
+    assert not np.isnan(X_ctx).any(), "contexto com NaN"
+    assert (y >= 0).all(), "target negativo"
+    assert df_alvo["semana_inicio"].max() < semana_atual, "semana atual incompleta no dataset"
+    assert X_seq.shape[1] == janela, "janela fora do esperado"
+    assert X_ctx.shape[1] == len(feature_names), "features e nomes fora de sincronia"
+
+    return {
+        "df": df_alvo,
+        "X_seq": X_seq,
+        "X_ctx": X_ctx,
+        "y": y,
+        "feature_names": feature_names,
+        "produtos": categorias["produto"],
+        "lojas": categorias["loja"],
+        "categorias": produtos.set_index("cod_produto")["categoria_produto"].to_dict(),
+        "precos": precos.to_dict(),
+        "semana_atual": semana_atual,
+        "janela": janela,
+    }
+
+
 if __name__ == "__main__":
     dados = montar_dataset()
     print(f"X={dados['X'].shape} | y={dados['y'].shape} | features={len(dados['feature_names'])}")
     print(f"semanas: {dados['df']['semana_inicio'].min().date()} a {dados['df']['semana_inicio'].max().date()}")
+    seq = montar_sequencias()
+    print(f"X_seq={seq['X_seq'].shape} | X_ctx={seq['X_ctx'].shape} | y={seq['y'].shape}")
