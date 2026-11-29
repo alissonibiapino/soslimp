@@ -85,8 +85,8 @@ O frontend é estático e consome a API por HTTP. A API acessa o PostgreSQL via 
 
 **Dados, análise e IA**
 - Pandas e NumPy
-- PyTorch (rede neural MLP em produção)
-- scikit-learn e statsmodels (scripts de experimentos)
+- PyTorch (rede neural MLP em produção e comparativo com GRU nos experimentos)
+- statsmodels e SciPy (experimentos estatísticos)
 - Matplotlib (gráficos de avaliação)
 - Power BI (dashboards analíticos)
 
@@ -150,7 +150,7 @@ As vendas alimentam um grafo com nós `Venda`, `Produto` e `Fragrancia`. As ares
 
 O modelo de produção é uma rede **MLP** (`backend/ml/modelo.py`) treinada para prever a quantidade vendida na próxima semana por produto e loja.
 
-- **Entradas**: lags de 1 a 4 semanas, médias móveis de 4 e 12 semanas, sazonalidade semanal (seno/cosseno), preço e one-hot de produto, loja e categoria.
+- **Entradas**: lags de 1 a 12 semanas, médias móveis de 4 e 12 semanas, sazonalidade semanal (seno/cosseno), preço e one-hot de produto, loja e categoria.
 - **Rede**: 32 → 16 → 1 neurônios, ativação ReLU, otimizador Adam e perda MSE.
 - **Avaliação**: holdout temporal das **8 semanas mais recentes**, com MAE e RMSE.
 - **Artefatos**: `backend/ml/artefatos/modelo.pt` e `scaler.json` (normalização e metadados).
@@ -161,7 +161,7 @@ O modelo de produção é uma rede **MLP** (`backend/ml/modelo.py`) treinada par
 
 A pasta `backend/experimentos/` reúne os estudos que fundamentam as escolhas do projeto:
 
-- `regressao_e_mlp_sklearn.py`: compara **Regressão Linear** e **MLPRegressor** (scikit-learn) com validação temporal em 5 folds, reportando MAE, RMSE e R².
+- `comparar_rnn_mlp_producao.py`: compara a **MLP de produção** com uma **GRU** no dataset real (produto × loja, 12 semanas de janela, mesmo holdout de 8 semanas), reportando MAE, RAE, RMSE e R². Resultado anterior em MAE: MLP **1,168** vs GRU **1,174** (empate técnico, MLP levemente melhor); baseline de média móvel MAE 1,292. A RNN não superou a MLP, então a produção segue com a MLP.
 - `validacao_baseline.py`: compara o MLP com um baseline de média móvel de 4 semanas no holdout de 8 semanas.
 - `lab1.py` e `lab2.py`: amostragem, intervalo de confiança, teste t para o ticket médio e regressão linear múltipla do ticket em função da quantidade de itens e da presença de recomendação.
 - `residuos.png`: análise gráfica de resíduos do modelo.
