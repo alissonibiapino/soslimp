@@ -85,8 +85,9 @@ O frontend é estático e consome a API por HTTP. A API acessa o PostgreSQL via 
 
 **Dados, análise e IA**
 - Pandas e NumPy
-- PyTorch (rede neural MLP em produção e comparativo com GRU nos experimentos)
+- PyTorch (rede neural MLP em produção e comparativo com regressão linear e GRU nos experimentos)
 - statsmodels e SciPy (experimentos estatísticos)
+- R (análise estatística dos experimentos)
 - Matplotlib (gráficos de avaliação)
 - Power BI (dashboards analíticos)
 
@@ -161,9 +162,11 @@ O modelo de produção é uma rede **MLP** (`backend/ml/modelo.py`) treinada par
 
 A pasta `backend/experimentos/` reúne os estudos que fundamentam as escolhas do projeto:
 
-- `comparar_rnn_mlp_producao.py`: compara a **MLP de produção** com uma **GRU** no dataset real (produto × loja, 12 semanas de janela, mesmo holdout de 8 semanas), reportando MAE, RAE, RMSE e R². Resultado anterior em MAE: MLP **1,168** vs GRU **1,174** (empate técnico, MLP levemente melhor); baseline de média móvel MAE 1,292. A RNN não superou a MLP, então a produção segue com a MLP.
+- `comparar_rnn_mlp_producao.py`: compara **regressão linear**, a **MLP de produção** e uma **GRU** no dataset real (produto × loja, 12 semanas de janela), em **5 rodadas temporais crescentes** (expanding window). Reporta MAE, RAE, RMSE e R² por rodada, além da média das 5 rodadas e da média das rodadas 3 a 5. A MLP segue em produção.
 - `validacao_baseline.py`: compara o MLP com um baseline de média móvel de 4 semanas no holdout de 8 semanas.
-- `lab1.py` e `lab2.py`: amostragem, intervalo de confiança, teste t para o ticket médio e regressão linear múltipla do ticket em função da quantidade de itens e da presença de recomendação.
+- `lab1.py` e `lab2.py`: consultam o PostgreSQL (via `backend/.env`) e rodam amostragem, intervalo de confiança e teste t para o ticket médio (lab1) e regressão linear múltipla do ticket em função da quantidade de itens e da presença de recomendação (lab2).
+- `exportar_csv.py`: exporta os tickets por venda do PostgreSQL para `dados_vendas.csv` (arquivo gerado e não versionado), usado pela análise em R.
+- `estatistica_soslimp.R`: repete amostragem, intervalo de confiança e teste t e ajusta uma regressão linear simples do ticket em função da quantidade de itens.
 - `residuos.png`: análise gráfica de resíduos do modelo.
 
 ![Análise de resíduos](backend/experimentos/residuos.png)
@@ -179,6 +182,12 @@ soslimp/
 │   ├── models/                  # Schemas Pydantic
 │   ├── ml/                      # Dataset, rede MLP e artefatos
 │   ├── experimentos/            # Estudos estatísticos e modelos comparativos
+│   │   ├── comparar_rnn_mlp_producao.py
+│   │   ├── validacao_baseline.py
+│   │   ├── lab1.py
+│   │   ├── lab2.py
+│   │   ├── exportar_csv.py
+│   │   └── estatistica_soslimp.R
 │   ├── database/
 │   │   ├── conn_postgres.py
 │   │   ├── conn_neo4j.py
