@@ -24,4 +24,5 @@ backend/ml/artefatos/
 
 legacy/
 
-backend/database/gerar_banco/dados/*.csv
+backend/database/gerar_banco/dados/*
+!backend/database/gerar_banco/dados/parametros_usados.json
