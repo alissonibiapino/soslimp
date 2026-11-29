@@ -339,7 +339,9 @@ curl -X POST http://127.0.0.1:8000/previsao/treinar
 
 **Integrantes**
 
-- Alisson Ibiapina da Silva — 2041382521023  
+- Alisson Ibiapino da Silva — 2041382521023  
+- Luiz Ângelo Pinto Ferreira - 2041382521017
+- Vinícius Fernandes - 2041382421023
 
 
 - **Instituição:** Fatec Ipiranga — Pastor Enéas Tognini
