@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-SEED = 68
+SEED = 67
 DATA_INICIO = date(2020, 1, 1)
 DATA_FIM = date.today() - timedelta(days=1)
 
