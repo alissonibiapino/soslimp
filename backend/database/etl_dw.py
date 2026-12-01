@@ -1,4 +1,3 @@
-"""Recarrega o DW a partir do OLTP, reaproveitando os scripts de ETL originais."""
 from pathlib import Path
 
 from database.conn_postgres import get_conn
@@ -18,7 +17,6 @@ TABELAS_STAGING = [
 
 
 def atualizar_dw():
-    """Trunca raw/staging e refaz a carga 05->07. Retorna o total de itens na fato."""
     conn = get_conn()
     cur = conn.cursor()
 

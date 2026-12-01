@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Carga inicial do grafo de recomendações no Neo4j a partir do cadastro e CSVs gerados."""
 import csv
 import re
 import sys
