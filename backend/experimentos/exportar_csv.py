@@ -1,3 +1,4 @@
+import math
 import os
 from pathlib import Path
 import pandas as pd
@@ -14,7 +15,6 @@ conn = psycopg2.connect(
     password=os.getenv("DB_PASSWORD"),
 )
 
-# Usa a mesma consulta dos seus experimentos em Python para manter 100% de consistência
 query = """
     SELECT
         cod_venda,
@@ -27,8 +27,23 @@ query = """
 
 try:
     df = pd.read_sql_query(query, conn)
-    caminho_csv = Path(__file__).resolve().parent / "dados_vendas.csv"
+    base_dir = Path(__file__).resolve().parent
+
+    caminho_csv = base_dir / "dados_vendas.csv"
     df.to_csv(caminho_csv, index=False)
     print(f"CSV gerado com sucesso em: {caminho_csv} ({len(df)} linhas)")
+
+    N = len(df)
+    media_pop = df["ticket"].mean()
+    dp_pop = df["ticket"].std(ddof=0)
+    z = 1.96
+    margem_erro = 0.05 * media_pop
+    n0 = ((z * dp_pop) / margem_erro) ** 2
+    n = math.ceil((N * n0) / (N + n0 - 1))
+
+    amostra = df.sample(n=n, random_state=42)
+    caminho_amostra = base_dir / "amostra_vendas.csv"
+    amostra.to_csv(caminho_amostra, index=False)
+    print(f"Amostra gerada com sucesso em: {caminho_amostra} ({len(amostra)} linhas)")
 finally:
     conn.close()

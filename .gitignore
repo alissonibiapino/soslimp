@@ -28,3 +28,4 @@ backend/database/gerar_banco/dados/*
 !backend/database/gerar_banco/dados/parametros_usados.json
 
 backend/experimentos/dados_vendas.csv
+backend/experimentos/amostra_vendas.csv

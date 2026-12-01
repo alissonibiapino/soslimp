@@ -10,8 +10,7 @@ margem_erro <- 0.05 * media_pop
 n0 <- ((z * dp_pop) / margem_erro)^2
 n <- ceiling((N * n0) / (N + n0 - 1))
 
-set.seed(42)
-amostra <- df[sample(1:N, size = n, replace = FALSE), ]
+amostra <- read.csv("backend/experimentos/amostra_vendas.csv")
 
 resultado_teste <- t.test(amostra$ticket, mu = 14.00, conf.level = 0.95)
 
