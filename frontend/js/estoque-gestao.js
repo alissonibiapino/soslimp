@@ -2,7 +2,6 @@ const BASE_URL = "http://127.0.0.1:8000";
 
 let produtosCache = [];
 let estoqueCache = new Map();
-let alertasCache = new Map();
 let previsaoCache = new Map();
 let categoriasCache = [];
 let filtroAtual = 'todos';
@@ -112,21 +111,17 @@ async function carregarEstoque() {
     const cod_loja = localStorage.getItem('loja_id');
 
     try {
-        const [respProdutos, respEstoque, respAlertas, respPrevisao] = await Promise.all([
+        const [respProdutos, respEstoque, respPrevisao] = await Promise.all([
             fetch(`${BASE_URL}/produtos/`),
             fetch(`${BASE_URL}/estoque/${cod_loja}`),
-            fetch(`${BASE_URL}/estoque/alertas/${cod_loja}`),
             fetch(`${BASE_URL}/previsao/estoque/${cod_loja}`)
         ]);
 
         produtosCache = await respProdutos.json();
         const estoqueLista = await respEstoque.json();
-        const alertas = await respAlertas.json();
 
         estoqueCache = new Map(estoqueLista.map(e => [e.cod_produto, e]));
-        alertasCache = new Map((Array.isArray(alertas) ? alertas : []).map(a => [a.cod_produto, a]));
 
-        // 503 = modelo ainda não treinado; a tabela continua funcionando sem previsão.
         if (respPrevisao.ok) {
             const previsoes = await respPrevisao.json();
             previsaoCache = new Map(previsoes.map(p => [p.cod_produto, p]));
@@ -224,7 +219,6 @@ function renderizarTabela() {
         .filter(linha => (filtroAtual === 'todos' || linha.status.chave === filtroAtual)
             && (!filtroCategoria || linha.prod.cod_categoria === filtroCategoria))
         .sort((a, b) => {
-            // Sem estoque no topo mesmo sem previsão; depois urgência ML; desempate alfabético.
             const blocos = l => l.status.chave === 'sem' ? 0 : 1;
             const dias = l => {
                 const previsao = previsaoCache.get(l.prod.cod_produto);
@@ -241,9 +235,9 @@ function renderizarTabela() {
     }
 
     tbody.innerHTML = linhas.map(({ prod, qtd, minimo, status }) => {
-        const alerta = alertasCache.get(prod.cod_produto);
-        const consumo = alerta && alerta.consumo_medio_diario != null
-            ? Number(alerta.consumo_medio_diario).toLocaleString('pt-BR', { minimumFractionDigits: 2 })
+        const previsao = previsaoCache.get(prod.cod_produto);
+        const consumo = previsao && previsao.consumo_previsto_diario != null
+            ? Number(previsao.consumo_previsto_diario).toLocaleString('pt-BR', { minimumFractionDigits: 2 })
             : '0,00';
         const imagem = prod.url_imagem
             ? `${BASE_URL}${prod.url_imagem}`
@@ -431,7 +425,6 @@ async function retreinarModelo() {
 }
 
 function configurarRetreino() {
-    // Ação restrita ao gestor; gated no frontend (o backend ainda expõe o endpoint sem cargo).
     if (localStorage.getItem('usuario_cargo') !== 'MICROEMPRESARIO') {
         btnRetreinar.style.display = 'none';
         return;
