@@ -1,136 +1,76 @@
-"""Rede MLP para previsão da demanda semanal e persistência dos artefatos."""
 import json
-import random
-from datetime import date
 from pathlib import Path
 
+import joblib
 import numpy as np
-import torch
-import torch.nn as nn
+from sklearn.compose import ColumnTransformer
+from sklearn.metrics import mean_absolute_error, root_mean_squared_error
+from sklearn.neural_network import MLPRegressor
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+from ml.dataset import COLUNAS_CATEGORICAS, COLUNAS_NUMERICAS
 
 PASTA_ARTEFATOS = Path(__file__).resolve().parent / "artefatos"
-CAMINHO_MODELO = PASTA_ARTEFATOS / "modelo.pt"
-CAMINHO_SCALER = PASTA_ARTEFATOS / "scaler.json"
+CAMINHO_MODELO = PASTA_ARTEFATOS / "modelo.joblib"
+CAMINHO_METADADOS = PASTA_ARTEFATOS / "metadados.json"
 SEMENTE = 42
 SEMANAS_HOLDOUT = 8
 
 
-class MLPDemanda(nn.Module):
-    def __init__(self, n_features):
-        super().__init__()
-        self.rede = nn.Sequential(
-            nn.Linear(n_features, 32),
-            nn.ReLU(),
-            nn.Linear(32, 16),
-            nn.ReLU(),
-            nn.Linear(16, 1),
-            nn.ReLU(),
-        )
-
-    def forward(self, x):
-        return self.rede(x).squeeze(-1)
+def _criar_modelo():
+    preprocessador = ColumnTransformer([
+        ("num", StandardScaler(), COLUNAS_NUMERICAS),
+        ("cat", OneHotEncoder(handle_unknown="ignore"), COLUNAS_CATEGORICAS),
+    ])
+    return make_pipeline(
+        preprocessador,
+        MLPRegressor(hidden_layer_sizes=(32, 16), max_iter=200, random_state=SEMENTE),
+    )
 
 
-def _travar_aleatoriedade():
-    random.seed(SEMENTE)
-    np.random.seed(SEMENTE)
-    torch.manual_seed(SEMENTE)
+def prever(modelo, X):
+    return np.maximum(0.0, modelo.predict(X))
 
 
-def _ajustar_escala(X, media=None, desvio=None):
-    if media is None:
-        media = X.mean(axis=0)
-        desvio = X.std(axis=0)
-        desvio[desvio == 0] = 1.0
-    return (X - media) / desvio, media, desvio
-
-
-def _treinar_rede(X, y, epochs):
-    _travar_aleatoriedade()
-    modelo = MLPDemanda(X.shape[1])
-    otimizador = torch.optim.Adam(modelo.parameters(), lr=1e-3)
-    perda = nn.MSELoss()
-    tensor_x = torch.tensor(X, dtype=torch.float32)
-    tensor_y = torch.tensor(y, dtype=torch.float32)
-
-    modelo.train()
-    for _ in range(epochs):
-        otimizador.zero_grad()
-        erro = perda(modelo(tensor_x), tensor_y)
-        erro.backward()
-        otimizador.step()
-
-    return modelo
-
-
-def _prever(modelo, X):
-    modelo.eval()
-    with torch.no_grad():
-        return modelo(torch.tensor(X, dtype=torch.float32)).numpy()
-
-
-def treinar(X, y, semanas=None, epochs=200):
-    X = np.asarray(X, dtype=float)
+def treinar(X, y, semanas):
     y = np.asarray(y, dtype=float)
+    semanas_unicas = np.sort(np.unique(semanas))
 
-    if semanas is None:
-        corte = int(len(X) * 0.8)
-        treino = np.arange(len(X)) < corte
-        holdout = ~treino
-    else:
-        semanas = np.asarray(semanas)
-        semanas_unicas = np.sort(np.unique(semanas))
-        if len(semanas_unicas) <= SEMANAS_HOLDOUT:
-            raise ValueError("Histórico insuficiente para separar o holdout de 8 semanas.")
-        holdout = np.isin(semanas, semanas_unicas[-SEMANAS_HOLDOUT:])
-        treino = ~holdout
+    if len(semanas_unicas) <= SEMANAS_HOLDOUT:
+        raise ValueError("Histórico insuficiente para separar o holdout de 8 semanas.")
 
-    if not treino.any() or not holdout.any():
-        raise ValueError("Divisão treino/holdout vazia.")
+    holdout = np.isin(semanas, semanas_unicas[-SEMANAS_HOLDOUT:])
+    treino = ~holdout
 
-    X_treino, media, desvio = _ajustar_escala(X[treino])
-    modelo_holdout = _treinar_rede(X_treino, y[treino], epochs)
+    modelo_holdout = _criar_modelo()
+    modelo_holdout.fit(X.iloc[treino], y[treino])
+    previsto = prever(modelo_holdout, X.iloc[holdout])
 
-    X_holdout = (X[holdout] - media) / desvio
-    previsto = _prever(modelo_holdout, X_holdout)
-    erro = y[holdout] - previsto
     metricas = {
-        "mae": float(np.mean(np.abs(erro))),
-        "rmse": float(np.sqrt(np.mean(erro ** 2))),
-        "semanas_holdout": int(SEMANAS_HOLDOUT),
+        "mae": float(mean_absolute_error(y[holdout], previsto)),
+        "rmse": float(root_mean_squared_error(y[holdout], previsto)),
+        "semanas_holdout": SEMANAS_HOLDOUT,
     }
 
-    # Modelo final usa todo o histórico; as métricas continuam sendo as do holdout.
-    X_final, media, desvio = _ajustar_escala(X)
-    modelo = _treinar_rede(X_final, y, epochs)
-
-    scaler = {
-        "media": [float(v) for v in media],
-        "desvio": [float(v) for v in desvio],
-        "n_features": int(X.shape[1]),
-        "treinado_em": date.today().isoformat(),
-        "metricas_holdout": metricas,
-    }
-    return modelo, scaler
+    modelo = _criar_modelo()
+    modelo.fit(X, y)
+    return modelo, {"metricas_holdout": metricas}
 
 
-def salvar(modelo, scaler, **metadados):
+def salvar(modelo, metadados_treino, **metadados):
     PASTA_ARTEFATOS.mkdir(parents=True, exist_ok=True)
-    torch.save(modelo.state_dict(), CAMINHO_MODELO)
-    with open(CAMINHO_SCALER, "w", encoding="utf-8") as arquivo:
-        json.dump({**scaler, **metadados}, arquivo, ensure_ascii=False, indent=2)
+    joblib.dump(modelo, CAMINHO_MODELO)
+    with open(CAMINHO_METADADOS, "w", encoding="utf-8") as arquivo:
+        json.dump({**metadados_treino, **metadados}, arquivo, ensure_ascii=False, indent=2)
 
 
 def carregar():
-    if not CAMINHO_MODELO.exists() or not CAMINHO_SCALER.exists():
+    if not CAMINHO_MODELO.exists() or not CAMINHO_METADADOS.exists():
         raise FileNotFoundError(
             "Modelo não treinado: execute POST /previsao/treinar antes de prever."
         )
-
-    with open(CAMINHO_SCALER, encoding="utf-8") as arquivo:
-        scaler = json.load(arquivo)
-
-    modelo = MLPDemanda(scaler["n_features"])
-    modelo.load_state_dict(torch.load(CAMINHO_MODELO, map_location="cpu"))
-    modelo.eval()
-    return modelo, scaler
+    modelo = joblib.load(CAMINHO_MODELO)
+    with open(CAMINHO_METADADOS, encoding="utf-8") as arquivo:
+        metadados = json.load(arquivo)
+    return modelo, metadados

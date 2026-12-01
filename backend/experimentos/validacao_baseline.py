@@ -1,4 +1,3 @@
-"""Passo 8 - MAE/RMSE do baseline de 30 dias vs. modelo MLP, no mesmo holdout."""
 import json
 import sys
 from pathlib import Path
@@ -10,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from ml.dataset import montar_dataset
 from ml.modelo import SEMANAS_HOLDOUT
 
-CAMINHO_SCALER = Path(__file__).resolve().parent.parent / "ml" / "artefatos" / "scaler.json"
+CAMINHO_METADADOS = Path(__file__).resolve().parent.parent / "ml" / "artefatos" / "metadados.json"
 
 
 def metricas(y, previsto):
@@ -19,20 +18,18 @@ def metricas(y, previsto):
 
 
 def main():
-    dados = montar_dataset()
-    df = dados["df"]
-    y = dados["y"]
+    df = montar_dataset()
+    y = df["quantidade"].to_numpy()
 
     semanas = df["semana_inicio"].to_numpy()
     unicas = np.sort(np.unique(semanas))
     holdout = np.isin(semanas, unicas[-SEMANAS_HOLDOUT:])
 
-    # Baseline "30 dias" = media das ultimas 4 semanas completas (28 dias).
     baseline = df["media4"].to_numpy()
     mae_b, rmse_b = metricas(y[holdout], baseline[holdout])
 
-    scaler = json.loads(CAMINHO_SCALER.read_text(encoding="utf-8"))
-    m = scaler["metricas_holdout"]
+    metadados = json.loads(CAMINHO_METADADOS.read_text(encoding="utf-8"))
+    m = metadados["metricas_holdout"]
 
     print(f"linhas holdout: {holdout.sum()} | semanas: {unicas[-SEMANAS_HOLDOUT:].tolist()}")
     print(f"baseline (media 4 semanas ~ 30 dias): MAE={mae_b:.4f} RMSE={rmse_b:.4f}")

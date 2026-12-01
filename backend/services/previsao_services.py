@@ -1,19 +1,15 @@
-"""Serviços de treino do modelo e previsão de ruptura de estoque."""
 import threading
 from datetime import date, timedelta
 
-import numpy as np
-import torch
 from fastapi import HTTPException
 from psycopg2.extras import RealDictCursor
 
 from database.conn_postgres import get_conn
 from database.etl_dw import atualizar_dw
 from ml import modelo as ml_modelo
-from ml.dataset import montar_dataset
+from ml.dataset import FEATURES, montar_dataset
 from models.previsao import PrevisaoEstoque
 
-# Evita dois treinos pesados rodando ao mesmo tempo.
 treino_em_andamento = threading.Lock()
 
 
@@ -30,32 +26,28 @@ def treinar_modelo():
                 detail=f"Falha ao recarregar o DW: {erro}"
             )
 
-        dados = montar_dataset()
+        df = montar_dataset()
 
-        modelo, scaler = ml_modelo.treinar(
-            dados["X"],
-            dados["y"],
-            dados["df"]["semana_inicio"]
+        modelo, metadados = ml_modelo.treinar(
+            df[FEATURES],
+            df["quantidade"],
+            df["semana_inicio"]
         )
 
-        ultima_semana = dados["df"]["semana_inicio"].max().date().isoformat()
+        ultima_semana = df["semana_inicio"].max().date().isoformat()
 
         ml_modelo.salvar(
             modelo,
-            scaler,
-            feature_names=dados["feature_names"],
-            produtos=dados["produtos"],
-            lojas=dados["lojas"],
-            categorias=dados["categorias"],
-            precos=dados["precos"],
+            metadados,
+            features=FEATURES,
             ultima_semana_treino=ultima_semana
         )
 
         return {
             "linhas_dw": linhas_dw,
-            "linhas_treino": len(dados["y"]),
+            "linhas_treino": len(df),
             "ultima_semana_treino": ultima_semana,
-            "metricas_holdout": scaler["metricas_holdout"]
+            "metricas_holdout": metadados["metricas_holdout"]
         }
 
     finally:
@@ -95,40 +87,18 @@ def buscar_estoque_da_loja(cod_loja):
         conn.close()
 
 
-def separar_ultima_semana(dados, cod_loja):
-    """Pega as features da última semana completa da loja escolhida."""
-    tabela = dados["df"]
-    ultima_semana = tabela["semana_inicio"].max()
+def separar_ultima_semana(df, cod_loja):
+    ultima_semana = df["semana_inicio"].max()
 
-    filtro = (tabela["semana_inicio"] == ultima_semana) & (tabela["cod_loja"] == cod_loja)
+    filtro = (df["semana_inicio"] == ultima_semana) & (df["cod_loja"] == cod_loja)
     if not filtro.any():
         raise HTTPException(
             status_code=404,
             detail="Loja sem histórico suficiente para previsão."
         )
 
-    produtos = tabela.loc[filtro, "cod_produto"].tolist()
-
-    # X está na mesma ordem das linhas da tabela.
-    matriz_entrada = dados["X"][filtro.to_numpy()]
-
-    return produtos, matriz_entrada
-
-
-def normalizar_entrada(matriz_entrada, scaler):
-    media = np.array(scaler["media"])
-    desvio = np.array(scaler["desvio"])
-    return (matriz_entrada - media) / desvio
-
-
-def prever_proxima_semana(modelo, matriz_entrada):
-    modelo.eval()
-
-    with torch.no_grad():
-        entradas = torch.tensor(matriz_entrada, dtype=torch.float32)
-        previsoes = modelo(entradas).numpy()
-
-    return previsoes
+    df_loja = df.loc[filtro]
+    return df_loja["cod_produto"].tolist(), df_loja[FEATURES]
 
 
 def classificar_risco(dias_restantes):
@@ -163,19 +133,11 @@ def montar_previsao(cod_produto, nome_produto, quantidade_atual, previsao_semana
 
 
 def prever_loja(cod_loja):
-    modelo, scaler = carregar_modelo_treinado()
-    dados = montar_dataset()
+    modelo, _ = carregar_modelo_treinado()
+    df = montar_dataset()
 
-    # O modelo só pode receber as mesmas features com que foi treinado.
-    if dados["feature_names"] != scaler.get("feature_names"):
-        raise HTTPException(
-            status_code=503,
-            detail="Features do modelo incompatíveis com o DW atual."
-        )
-
-    produtos, matriz_entrada = separar_ultima_semana(dados, cod_loja)
-    matriz_entrada = normalizar_entrada(matriz_entrada, scaler)
-    previsoes_semanais = prever_proxima_semana(modelo, matriz_entrada)
+    produtos, matriz_entrada = separar_ultima_semana(df, cod_loja)
+    previsoes_semanais = ml_modelo.prever(modelo, matriz_entrada)
     estoque = buscar_estoque_da_loja(cod_loja)
 
     resultado = []
