@@ -1,90 +1,62 @@
--- 1 stored procedure de taxa de recomendação por loja
--- proporção de itens vendidos por recomendação (is_recomendacao = TRUE) em um período.
-CREATE TABLE IF NOT EXISTS dw.estatistica_recomendacao (
-    cod_estatistica    SERIAL PRIMARY KEY,
-    calculado_em       TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    data_inicio        DATE NOT NULL,
-    data_fim           DATE NOT NULL,
-    cod_loja           INTEGER NOT NULL,
-    total_itens        INTEGER NOT NULL,
-    itens_recomendados INTEGER NOT NULL,
-    taxa_recomendacao  NUMERIC(6,2) NOT NULL
+-- 1 stored procedure de alerta de estoque baixo por loja
+CREATE TABLE IF NOT EXISTS alerta_estoque_baixo (
+    cod_alerta       SERIAL PRIMARY KEY,
+    cod_loja         INTEGER NOT NULL REFERENCES loja (cod_loja),
+    cod_produto      INTEGER NOT NULL REFERENCES produto (cod_produto),
+    nome_produto     VARCHAR(100) NOT NULL,
+    quantidade_atual INTEGER NOT NULL,
+    estoque_minimo   INTEGER NOT NULL,
+    verificado_em    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE OR REPLACE PROCEDURE dw.sp_calcular_taxa_recomendacao(
-    p_data_inicio DATE,
-    p_data_fim    DATE,
-    p_cod_loja    INTEGER DEFAULT NULL
+CREATE OR REPLACE PROCEDURE sp_verificar_estoque_baixo(
+    p_cod_loja INTEGER DEFAULT NULL,
+    p_limite   INTEGER DEFAULT 10
 )
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    cur          refcursor;
-    v_sql        TEXT;
-    v_reg        RECORD;
-    v_loja_atual INTEGER := NULL;
-    v_total      INTEGER := 0;
-    v_recom      INTEGER := 0;
+    cur   refcursor;
+    v_sql TEXT;
+    v_reg RECORD;
 BEGIN
-    IF p_data_inicio IS NULL OR p_data_fim IS NULL OR p_data_inicio > p_data_fim THEN
-        RAISE EXCEPTION 'Período inválido: % a %', p_data_inicio, p_data_fim;
+    IF p_cod_loja IS NOT NULL THEN
+        DELETE FROM alerta_estoque_baixo WHERE cod_loja = p_cod_loja;
+    ELSE
+        TRUNCATE alerta_estoque_baixo;
     END IF;
 
-    v_sql := 'SELECT l.cod_loja, f.is_recomendacao
-              FROM dw.fato_venda_item f
-              JOIN dw.dim_tempo t ON t.sk_tempo = f.fk_tempo
-              JOIN dw.dim_loja  l ON l.sk_loja  = f.fk_loja
-              WHERE t.data BETWEEN $1 AND $2';
+    v_sql := 'SELECT e.cod_loja, e.cod_produto, p.nome_produto, e.quantidade_atual,
+                     CASE WHEN e.estoque_minimo > 0 THEN e.estoque_minimo ELSE $1 END AS limite
+              FROM estoque e
+              JOIN produto p ON p.cod_produto = e.cod_produto
+              WHERE e.quantidade_atual <= CASE WHEN e.estoque_minimo > 0 THEN e.estoque_minimo ELSE $1 END';
 
     IF p_cod_loja IS NOT NULL THEN
-        v_sql := v_sql || format(' AND l.cod_loja = %L', p_cod_loja);
+        v_sql := v_sql || format(' AND e.cod_loja = %L', p_cod_loja);
     END IF;
 
-    v_sql := v_sql || ' ORDER BY l.cod_loja';
+    v_sql := v_sql || ' ORDER BY e.cod_loja, e.quantidade_atual ASC';
 
-    OPEN cur FOR EXECUTE v_sql USING p_data_inicio, p_data_fim;
+    OPEN cur FOR EXECUTE v_sql USING p_limite;
 
     LOOP
         FETCH cur INTO v_reg;
         EXIT WHEN NOT FOUND;
 
-        IF v_loja_atual IS DISTINCT FROM v_reg.cod_loja THEN
-            IF v_loja_atual IS NOT NULL THEN
-                INSERT INTO dw.estatistica_recomendacao
-                    (data_inicio, data_fim, cod_loja, total_itens,
-                     itens_recomendados, taxa_recomendacao)
-                VALUES (p_data_inicio, p_data_fim, v_loja_atual, v_total,
-                        v_recom, ROUND(100.0 * v_recom / v_total, 2));
-            END IF;
-            v_loja_atual := v_reg.cod_loja;
-            v_total := 0;
-            v_recom := 0;
-        END IF;
-
-        v_total := v_total + 1;
-        IF v_reg.is_recomendacao IS TRUE THEN
-            v_recom := v_recom + 1;
-        END IF;
+        INSERT INTO alerta_estoque_baixo
+            (cod_loja, cod_produto, nome_produto, quantidade_atual, estoque_minimo)
+        VALUES
+            (v_reg.cod_loja, v_reg.cod_produto, v_reg.nome_produto, v_reg.quantidade_atual, v_reg.limite);
     END LOOP;
 
     CLOSE cur;
-
-    IF v_loja_atual IS NOT NULL THEN
-        INSERT INTO dw.estatistica_recomendacao
-            (data_inicio, data_fim, cod_loja, total_itens,
-             itens_recomendados, taxa_recomendacao)
-        VALUES (p_data_inicio, p_data_fim, v_loja_atual, v_total,
-                v_recom, ROUND(100.0 * v_recom / v_total, 2));
-    END IF;
-
-    RAISE NOTICE 'Taxa de recomendação calculada para o período % a %', p_data_inicio, p_data_fim;
 END;
 $$;
 
 
-CALL dw.sp_calcular_taxa_recomendacao('2026-10-01', '2026-10-31');
-CALL dw.sp_calcular_taxa_recomendacao('2026-10-01', '2026-10-31', 1);
-SELECT * FROM dw.estatistica_recomendacao ORDER BY cod_estatistica DESC;
+CALL sp_verificar_estoque_baixo(1);
+SELECT * FROM alerta_estoque_baixo ORDER BY quantidade_atual ASC;
 
 
 -- 2 trigger de auditoria de alteração de preço em produtos
