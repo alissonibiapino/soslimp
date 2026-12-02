@@ -6,7 +6,9 @@ import pandas as pd
 from database.conn_postgres import get_conn
 
 N_LAGS = 12
-COLUNAS_NUMERICAS = [f"lag{n}" for n in range(1, N_LAGS + 1)] + [
+COLUNAS_NUMERICAS = [
+    "lag1", "lag2", "lag3", "lag4", "lag5", "lag6",
+    "lag7", "lag8", "lag9", "lag10", "lag11", "lag12",
     "media4", "media12", "sen_sem", "cos_sem", "preco",
 ]
 COLUNAS_CATEGORICAS = ["cod_produto", "cod_loja", "categoria_produto"]
