@@ -24,6 +24,7 @@ def listar_estoque():
         conn.close()
 
 
+
 def listar_categorias_estoque(cod_loja: int):
     conn = get_conn()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -53,6 +54,7 @@ def listar_categorias_estoque(cod_loja: int):
         conn.close()
 
 
+
 def listar_estoque_por_loja(cod_loja: int):
     conn = get_conn()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -71,6 +73,7 @@ def listar_estoque_por_loja(cod_loja: int):
     finally:
         cur.close()
         conn.close()
+
 
 def ajustar_estoque_manualmente(ajuste: AjusteEstoque):
     conn = get_conn()
@@ -113,6 +116,7 @@ def ajustar_estoque_manualmente(ajuste: AjusteEstoque):
         cur.close()
         conn.close()
 
+
 def definir_estoque_minimo(cod_produto: int, cod_loja: int, estoque_minimo: int):
     conn = get_conn()
     cur = conn.cursor()
@@ -140,6 +144,7 @@ def definir_estoque_minimo(cod_produto: int, cod_loja: int, estoque_minimo: int)
         conn.close()
 
 
+
 def listar_alertas_reposicao(cod_loja: int):
     conn = get_conn()
     cur = conn.cursor(cursor_factory=RealDictCursor)
@@ -157,6 +162,32 @@ def listar_alertas_reposicao(cod_loja: int):
             ORDER BY dias_restantes ASC
         """, (cod_loja,))
         return cur.fetchall()
+    finally:
+        cur.close()
+        conn.close()
+
+
+def verificar_estoque_baixo(cod_loja: int):
+    conn = get_conn()
+    cur = conn.cursor(cursor_factory=RealDictCursor)
+
+    try:
+        cur.execute("CALL sp_verificar_estoque_baixo(%s);", (cod_loja,))
+        conn.commit()
+
+        cur.execute("""
+            SELECT cod_produto, nome_produto, quantidade_atual, estoque_minimo
+            FROM alerta_estoque_baixo
+            WHERE cod_loja = %s
+            ORDER BY quantidade_atual ASC
+        """, (cod_loja,))
+        itens = cur.fetchall()
+        return {"total": len(itens), "itens": itens}
+
+    except Exception as e:
+        conn.rollback()
+        raise HTTPException(status_code=500, detail=f"Erro ao verificar estoque baixo: {e}")
+
     finally:
         cur.close()
         conn.close()
