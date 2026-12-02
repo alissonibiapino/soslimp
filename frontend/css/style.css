@@ -116,6 +116,16 @@ button {
     color: var(--cor-azul-principal);
 }
 
+.menu__alerta-estoque {
+    background: #fff3cd;
+    color: #856404;
+}
+
+.menu__alerta-estoque:hover {
+    background: #ffe69c;
+    color: #664d03;
+}
+
 .btn-icon:hover {
     background: var(--cor-borda);
     color: var(--cor-texto-primario);

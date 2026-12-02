@@ -476,6 +476,7 @@ document.getElementById('btn-registrar-venda').addEventListener('click', async (
             
             // Atualizar o valor do caixa no menu superior
             verificarStatusCaixa();
+            carregarAlertaEstoque();
         } else {
             const detalhe = await response.json().catch(() => null);
             mostrarToast(
@@ -499,6 +500,32 @@ function controlarPermissoes() {
     }
 }
 
+async function carregarAlertaEstoque() {
+    const cargo = localStorage.getItem('usuario_cargo');
+    const codLoja = localStorage.getItem('loja_id');
+    const alerta = document.getElementById('alerta-estoque-baixo');
+    const texto = document.getElementById('alerta-estoque-texto');
+
+    if (cargo !== 'MICROEMPRESARIO' || !codLoja || !alerta || !texto) return;
+
+    try {
+        const response = await fetch(`${BASE_URL}/estoque/baixo/${codLoja}`);
+        if (!response.ok) return;
+
+        const dados = await response.json();
+        if (dados.total > 0) {
+            texto.textContent = dados.total === 1
+                ? '1 item com estoque baixo'
+                : `${dados.total} itens com estoque baixo`;
+            alerta.style.display = 'flex';
+        } else {
+            alerta.style.display = 'none';
+        }
+    } catch (error) {
+        console.error('Erro ao buscar alerta de estoque:', error);
+    }
+}
+
 document.addEventListener('DOMContentLoaded', carregarCategorias);
 exibirData();
 atualizarRelogio();
@@ -506,3 +533,4 @@ setInterval(atualizarRelogio, 60000);
 carregarProdutos();
 atualizarTotais();
 controlarPermissoes();
+carregarAlertaEstoque();
